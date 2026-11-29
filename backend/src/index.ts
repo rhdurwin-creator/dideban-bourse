@@ -3,7 +3,7 @@ export interface Env {
 }
 
 const API_BASE = "https://cdn.tsetmc.com/api";
-const USER_AGENT = "Mozilla/5.0 (compatible; DidebanBourse/0.2; +https://github.com/rhdurwin-creator/dideban-bourse)";
+const USER_AGENT = "Mozilla/5.0 (compatible; DidebanBourse/0.3; +https://github.com/rhdurwin-creator/dideban-bourse)";
 
 const json = (data: unknown, status = 200, origin = "*") =>
   new Response(JSON.stringify(data, null, 2), {
@@ -17,18 +17,29 @@ const json = (data: unknown, status = 200, origin = "*") =>
     },
   });
 
-async function fetchTsetmc(path: string): Promise<{ok: boolean; status: number; payload?: any}> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      "accept": "application/json",
-      "user-agent": USER_AGENT,
-      "referer": "https://www.tsetmc.com/",
-    },
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!response.ok) return { ok: false, status: response.status };
-  const payload = await response.json() as any;
-  return { ok: true, status: response.status, payload };
+type TsetmcResult = { ok: true; status: number; payload: any } |
+  { ok: false; status: number; error: string };
+
+async function fetchTsetmc(path: string): Promise<TsetmcResult> {
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      headers: {
+        "accept": "application/json",
+        "user-agent": USER_AGENT,
+        "referer": "https://www.tsetmc.com/",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) return { ok: false, status: response.status, error: `HTTP ${response.status}` };
+    const payload = await response.json() as any;
+    return { ok: true, status: response.status, payload };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export default {
@@ -49,101 +60,91 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, service: "dideban-bourse-api", dataSource: "TSETMC_CDN_REST", version: "0.2" }, 200, origin);
+      return json({ ok: true, service: "dideban-bourse-api", dataSource: "TSETMC_CDN_REST", version: "0.3" }, 200, origin);
     }
 
     if (url.pathname === "/snapshot" && request.method === "GET") {
-      try {
-        const [indices, fundSearch] = await Promise.all([
-          fetchTsetmc("/Index/GetIndexB1LastAll/SelectedIndexes/1"),
-          fetchTsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent("توان")}`),
-        ]);
+      const [indices, fundSearch] = await Promise.all([
+        fetchTsetmc("/Index/GetIndexB1LastAll/SelectedIndexes/1"),
+        fetchTsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent("توان")}`),
+      ]);
 
-        if (!indices.ok || !fundSearch.ok) {
-          return json({
-            ok: false,
-            status: "market_source_unavailable",
-            message: "دریافت داده از وب‌سرویس TSETMC ناموفق بود.",
-            diagnostics: {
-              indicesHttpStatus: indices.status,
-              fundSearchHttpStatus: fundSearch.status,
-            },
-            data: null,
-          }, 502, origin);
-        }
-
-        const indexRows = Array.isArray(indices.payload?.indexB1) ? indices.payload.indexB1 : [];
-        const fundRows = Array.isArray(fundSearch.payload?.instrumentSearch) ? fundSearch.payload.instrumentSearch : [];
-        const totalIndex = indexRows.find((x: any) =>
-          String(x.lVal30 || "").replace(/\s/g, "").includes("شاخصكل")
-        );
-        const tavan = fundRows.find((x: any) =>
-          String(x.lVal18AFC || "").trim() === "توان"
-        );
-
-        if (!totalIndex || !tavan?.insCode) {
-          return json({
-            ok: false,
-            status: "source_schema_or_symbol_unresolved",
-            message: "پاسخ منبع دریافت شد، اما شاخص کل یا نماد توان در پاسخ قابل شناسایی نبود.",
-            diagnostics: {
-              indexRows: indexRows.length,
-              fundSearchRows: fundRows.length,
-              totalIndexFound: Boolean(totalIndex),
-              tavanFound: Boolean(tavan),
-            },
-            data: null,
-          }, 502, origin);
-        }
-
-        const tavanQuote = await fetchTsetmc(`/ClosingPrice/GetClosingPriceInfo/${encodeURIComponent(String(tavan.insCode))}`);
-        if (!tavanQuote.ok) {
-          return json({
-            ok: false,
-            status: "fund_quote_unavailable",
-            message: "شاخص کل دریافت شد، اما اطلاعات تابلو صندوق توان دریافت نشد.",
-            diagnostics: { fundQuoteHttpStatus: tavanQuote.status },
-            data: null,
-          }, 502, origin);
-        }
-
-        return json({
-          ok: true,
-          status: "live_source_response",
-          source: "TSETMC CDN REST (public, undocumented endpoints)",
-          retrievedAt: new Date().toISOString(),
-          data: {
-            index: {
-              name: totalIndex.lVal30,
-              value: totalIndex.xDrNivJIdx004,
-              change: totalIndex.indexChange,
-              changePercent: totalIndex.xVarIdxJRfV,
-              high: totalIndex.xPhNivJIdx004,
-              low: totalIndex.xPbNivJIdx004,
-              updateTime: totalIndex.hEven,
-            },
-            fund: {
-              symbol: tavan.lVal18AFC,
-              name: tavan.lVal30,
-              insCode: tavan.insCode,
-              quote: tavanQuote.payload?.closingPriceInfo ?? tavanQuote.payload,
-            },
-          },
-          limitations: [
-            "این endpointها مستند رسمی و دارای تضمین پایداری نیستند.",
-            "در صورت محدودیت جغرافیایی یا تغییر ساختار پاسخ، دریافت داده متوقف می‌شود.",
-            "زمان آخرین معامله باید از فیلدهای پاسخ منبع و وضعیت بازار تشخیص داده شود؛ زمان واکشی به‌تنهایی زمان معامله نیست.",
-          ],
-        }, 200, origin);
-      } catch (error) {
+      if (!indices.ok || !fundSearch.ok) {
         return json({
           ok: false,
-          status: "market_source_request_failed",
-          message: "ارتباط با منبع داده بازار برقرار نشد.",
-          detail: error instanceof Error ? error.message : String(error),
+          status: "market_source_unavailable",
+          message: "دریافت داده از وب‌سرویس TSETMC ناموفق بود.",
+          diagnostics: {
+            indices: indices.ok ? { httpStatus: indices.status } : { httpStatus: indices.status, error: indices.error },
+            fundSearch: fundSearch.ok ? { httpStatus: fundSearch.status } : { httpStatus: fundSearch.status, error: fundSearch.error },
+          },
           data: null,
         }, 502, origin);
       }
+
+      const indexRows = Array.isArray(indices.payload?.indexB1) ? indices.payload.indexB1 : [];
+      const fundRows = Array.isArray(fundSearch.payload?.instrumentSearch) ? fundSearch.payload.instrumentSearch : [];
+      const totalIndex = indexRows.find((x: any) =>
+        String(x.lVal30 || "").replace(/\\s/g, "").includes("شاخصكل")
+      );
+      const tavan = fundRows.find((x: any) =>
+        String(x.lVal18AFC || "").trim() === "توان"
+      );
+
+      if (!totalIndex || !tavan?.insCode) {
+        return json({
+          ok: false,
+          status: "source_schema_or_symbol_unresolved",
+          message: "پاسخ منبع دریافت شد، اما شاخص کل یا نماد توان در پاسخ قابل شناسایی نبود.",
+          diagnostics: {
+            indexRows: indexRows.length,
+            fundSearchRows: fundRows.length,
+            totalIndexFound: Boolean(totalIndex),
+            tavanFound: Boolean(tavan),
+          },
+          data: null,
+        }, 502, origin);
+      }
+
+      const tavanQuote = await fetchTsetmc(`/ClosingPrice/GetClosingPriceInfo/${encodeURIComponent(String(tavan.insCode))}`);
+      if (!tavanQuote.ok) {
+        return json({
+          ok: false,
+          status: "fund_quote_unavailable",
+          message: "شاخص کل دریافت شد، اما اطلاعات تابلو صندوق توان دریافت نشد.",
+          diagnostics: { fundQuoteHttpStatus: tavanQuote.status, error: tavanQuote.error },
+          data: null,
+        }, 502, origin);
+      }
+
+      return json({
+        ok: true,
+        status: "live_source_response",
+        source: "TSETMC CDN REST (public, undocumented endpoints)",
+        retrievedAt: new Date().toISOString(),
+        data: {
+          index: {
+            name: totalIndex.lVal30,
+            value: totalIndex.xDrNivJIdx004,
+            change: totalIndex.indexChange,
+            changePercent: totalIndex.xVarIdxJRfV,
+            high: totalIndex.xPhNivJIdx004,
+            low: totalIndex.xPbNivJIdx004,
+            updateTime: totalIndex.hEven,
+          },
+          fund: {
+            symbol: tavan.lVal18AFC,
+            name: tavan.lVal30,
+            insCode: tavan.insCode,
+            quote: tavanQuote.payload?.closingPriceInfo ?? tavanQuote.payload,
+          },
+        },
+        limitations: [
+          "این endpointها مستند رسمی و دارای تضمین پایداری نیستند.",
+          "در صورت محدودیت جغرافیایی یا تغییر ساختار پاسخ، دریافت داده متوقف می‌شود.",
+          "زمان آخرین معامله باید از فیلدهای پاسخ منبع و وضعیت بازار تشخیص داده شود؛ زمان واکشی به‌تنهایی زمان معامله نیست.",
+        ],
+      }, 200, origin);
     }
 
     if (url.pathname === "/command" && request.method === "POST") {
