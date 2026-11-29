@@ -219,18 +219,9 @@ class _DashboardPageState extends State<DashboardPage> {
         }
       }
 
-      // If Persian is unavailable, use English as a diagnostic fallback.
-      selectedLocale ??= locales
-          .where((locale) =>
-              locale.localeId.toLowerCase().replaceAll('-', '_').startsWith('en_'))
-          .map((locale) => locale.localeId)
-          .firstOrNull;
-
-      selectedLocale ??= locales.isNotEmpty ? locales.first.localeId : null;
-
       if (selectedLocale == null) {
         setState(() {
-          resultText = 'سرویس گفتار فعال است، اما هیچ زبان قابل‌استفاده‌ای گزارش نشده است.';
+          resultText = 'سرویس تشخیص گفتار گوشی فعال است، اما زبان فارسی (fa-IR) در آن نصب یا پشتیبانی نمی‌شود. هیچ زبان دیگری انتخاب نخواهد شد.';
         });
         return;
       }
