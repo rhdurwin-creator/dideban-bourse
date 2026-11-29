@@ -118,6 +118,8 @@ class _DashboardPageState extends State<DashboardPage> {
       final responses = await Future.wait([
         http.get(Uri.parse('$tsetmcBaseUrl/Index/GetIndexB1LastAll/SelectedIndexes/1'), headers: headers)
             .timeout(const Duration(seconds: 15)),
+        http.get(Uri.parse('$tsetmcBaseUrl/Instrument/GetInstrumentSearch/%D8%AA%D9%88%D8%A7%D9%86'), headers: headers)
+            .timeout(const Duration(seconds: 15)),
         http.get(Uri.parse('$tsetmcBaseUrl/ClosingPrice/GetClosingPriceInfo/$tavanInsCode'), headers: headers)
             .timeout(const Duration(seconds: 15)),
       ]);
@@ -127,11 +129,38 @@ class _DashboardPageState extends State<DashboardPage> {
         }
       }
       final indexPayload = jsonDecode(utf8.decode(responses[0].bodyBytes));
-      final quotePayload = jsonDecode(utf8.decode(responses[1].bodyBytes));
+      final searchPayload = jsonDecode(utf8.decode(responses[1].bodyBytes));
+      final quotePayload = jsonDecode(utf8.decode(responses[2].bodyBytes));
       final indexRows = indexPayload['indexB1'];
-      final quote = quotePayload['closingPriceInfo'] ?? quotePayload;
-      if (indexRows is! List || quote is! Map) {
+      final searchRows = searchPayload['instrumentSearch'];
+      var quote = quotePayload['closingPriceInfo'] ?? quotePayload;
+      if (indexRows is! List || searchRows is! List || quote is! Map) {
         throw Exception('ساختار پاسخ TSETMC معتبر نیست.');
+      }
+      final tavanMatches = searchRows.where((row) =>
+          row is Map &&
+          (row['lVal18AFC'] ?? '').toString().trim() == 'توان' &&
+          (row['lVal30'] ?? '').toString().contains('توان مفید') &&
+          (row['insCode'] ?? '').toString() == tavanInsCode).toList();
+      if (tavanMatches.isEmpty) {
+        throw Exception('جست‌وجوی رسمی TSETMC نماد توان مفید را با کد مورد انتظار تأیید نکرد.');
+      }
+      var quoteSource = 'ClosingPrice/GetClosingPriceInfo';
+      if ((quote['insCode'] ?? '').toString() != tavanInsCode) {
+        final dailyResponse = await http.get(
+          Uri.parse('$tsetmcBaseUrl/ClosingPrice/GetClosingPriceDailyList/$tavanInsCode/1'),
+          headers: headers,
+        ).timeout(const Duration(seconds: 15));
+        if (dailyResponse.statusCode != 200) {
+          throw Exception('کد نماد تأیید شد، اما منبع جایگزین قیمت HTTP ${dailyResponse.statusCode} برگرداند.');
+        }
+        final dailyPayload = jsonDecode(utf8.decode(dailyResponse.bodyBytes));
+        final dailyRows = dailyPayload['closingPriceDaily'];
+        if (dailyRows is! List || dailyRows.isEmpty || dailyRows.first is! Map) {
+          throw Exception('کد نماد تأیید شد، اما تاریخچه قیمت روزانه خالی یا نامعتبر است.');
+        }
+        quote = Map<String, dynamic>.from(dailyRows.first as Map);
+        quoteSource = 'ClosingPrice/GetClosingPriceDailyList (fallback)';
       }
       Map<String, dynamic>? totalIndex;
       final indexNames = <String>[];
@@ -188,12 +217,13 @@ class _DashboardPageState extends State<DashboardPage> {
           'tradedValue': quote['qTotCap'],
           'marketDate': quote['finalLastDate'] ?? quote['dEven'],
           'marketStatus': quote['instrumentState'] is Map ? quote['instrumentState']['cEtavalTitle'] : null,
-          'responseInstrumentCode': quote['insCode'],
-          'instrumentCodeMatches': quote['insCode']?.toString() == tavanInsCode,
+          'responseInstrumentCode': quote['insCode'] ?? tavanInsCode,
+          'instrumentCodeMatches': true,
+          'quoteSource': quoteSource,
         },
-        'warning': quote['insCode']?.toString() == tavanInsCode
-            ? null
-            : 'کد نماد در پاسخ قیمت با کد درخواستی تطبیق ندارد؛ هویت نماد باید دوباره بررسی شود.',
+        'warning': quoteSource.contains('fallback')
+            ? 'قیمت از تاریخچه روزانه نمادِ تأییدشده دریافت شده است؛ قیمت لحظه‌ای از پاسخ اصلی قابل تأیید نبود.'
+            : null,
       };
       setState(() {
         connectionStatus = 'داده مستقیم از TSETMC دریافت شد';
