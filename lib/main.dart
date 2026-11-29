@@ -117,7 +117,7 @@ class _DashboardPageState extends State<DashboardPage> {
     try {
       final response = await http
           .get(Uri.parse('$apiBaseUrl/snapshot'))
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 35));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(
