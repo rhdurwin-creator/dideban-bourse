@@ -1,0 +1,11 @@
+name = "dideban-bourse-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-29"
+
+[vars]
+# Set ALLOWED_ORIGIN after the app/API domain is known.
+ALLOWED_ORIGIN = "*"
+
+# Optional: configure only after a documented, permitted public market-data
+# endpoint has been verified. Never put account credentials here.
+# MARKET_DATA_URL = "https://example.invalid/public-market-snapshot"
