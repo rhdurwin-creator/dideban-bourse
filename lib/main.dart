@@ -137,13 +137,37 @@ class _DashboardPageState extends State<DashboardPage> {
       if (indexRows is! List || searchRows is! List || quote is! Map) {
         throw Exception('ساختار پاسخ TSETMC معتبر نیست.');
       }
-      final tavanMatches = searchRows.where((row) =>
-          row is Map &&
-          (row['lVal18AFC'] ?? '').toString().trim() == 'توان' &&
-          (row['lVal30'] ?? '').toString().contains('توان مفید') &&
-          (row['insCode'] ?? '').toString() == tavanInsCode).toList();
+      String normalizeTsetmcText(Object? value) => (value ?? '')
+          .toString()
+          .replaceAll('ك', 'ک')
+          .replaceAll('ي', 'ی')
+          .replaceAll(RegExp(r'[\u200c\s]+'), '')
+          .toLowerCase();
+      final tavanMatches = searchRows.where((row) {
+        if (row is! Map) return false;
+        final codes = ['insCode', 'insCode2', 'insCode3', 'insCode4']
+            .map((key) => (row[key] ?? '').toString().trim());
+        final hasExpectedCode = codes.contains(tavanInsCode);
+        final shortName = normalizeTsetmcText(row['lVal18AFC']);
+        final fullName = normalizeTsetmcText(row['lVal30']);
+        final hasTavanName = shortName.contains('توان') &&
+            fullName.contains('توان') &&
+            fullName.contains('مفید');
+        return hasExpectedCode && hasTavanName;
+      }).toList();
       if (tavanMatches.isEmpty) {
-        throw Exception('جست‌وجوی رسمی TSETMC نماد توان مفید را با کد مورد انتظار تأیید نکرد.');
+        final samples = searchRows.take(5).map((row) {
+          if (row is! Map) return row.toString();
+          return {
+            'lVal18AFC': row['lVal18AFC'],
+            'lVal30': row['lVal30'],
+            'insCode': row['insCode'],
+            'insCode2': row['insCode2'],
+            'insCode3': row['insCode3'],
+            'insCode4': row['insCode4'],
+          }.toString();
+        }).join(' | ');
+        throw Exception('جست‌وجوی TSETMC کد و نام نماد را تطبیق نداد. نمونه پاسخ: $samples');
       }
       var quoteSource = 'ClosingPrice/GetClosingPriceInfo';
       if ((quote['insCode'] ?? '').toString() != tavanInsCode) {
