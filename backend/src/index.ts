@@ -29,7 +29,7 @@ async function fetchTsetmc(path: string): Promise<TsetmcResult> {
         "user-agent": USER_AGENT,
         "referer": "https://www.tsetmc.com/",
       },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(30000),
     });
     if (!response.ok) return { ok: false, status: response.status, error: `HTTP ${response.status}` };
     const payload = await response.json() as any;
