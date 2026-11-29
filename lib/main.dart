@@ -103,163 +103,42 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  Future<http.Response> getTsetmc(String path) async {
-    final uri = Uri.parse('$tsetmcBaseUrl/$path');
-    try {
-      return await http.get(uri, headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
-        'Referer': 'https://www.tsetmc.com/',
-      }).timeout(const Duration(seconds: 15));
-    } catch (e) {
-      throw Exception('خطای اتصال HTTPS به ${uri.host} در مسیر ${uri.path}: $e');
-    }
-  }
-
   Future<void> getMarketData() async {
     setState(() {
       isLoading = true;
-      connectionStatus = 'در حال دریافت مستقیم داده از TSETMC...';
+      connectionStatus = 'در حال دریافت داده از کارگزاری مفید...';
     });
 
     try {
-      final responses = await Future.wait([
-        getTsetmc('Index/GetIndexB1LastAll/SelectedIndexes/1'),
-        getTsetmc('Instrument/GetInstrumentSearch/%D8%AA%D9%88%D8%A7%D9%86'),
-        getTsetmc('ClosingPrice/GetClosingPriceInfo/$tavanInsCode'),
-      ]);
-      for (final response in responses) {
-        if (response.statusCode != 200) {
-          throw Exception('TSETMC پاسخ HTTP ${response.statusCode} برگرداند.');
-        }
+      final response = await http
+          .get(Uri.parse('$apiBaseUrl/snapshot'))
+          .timeout(const Duration(seconds: 30));
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (response.statusCode != 200 || data is! Map || data['ok'] != true) {
+        final message = data is Map
+            ? (data['message'] ?? data['diagnostics'] ?? 'پاسخ نامعتبر از سرور مفید').toString()
+            : 'ساختار پاسخ سرور مفید معتبر نیست.';
+        throw Exception(message);
       }
-      final indexPayload = jsonDecode(utf8.decode(responses[0].bodyBytes));
-      final searchPayload = jsonDecode(utf8.decode(responses[1].bodyBytes));
-      final quotePayload = jsonDecode(utf8.decode(responses[2].bodyBytes));
-      final indexRows = indexPayload['indexB1'];
-      final searchRows = searchPayload['instrumentSearch'];
-      var quote = quotePayload['closingPriceInfo'] ?? quotePayload;
-      if (indexRows is! List || searchRows is! List || quote is! Map) {
-        throw Exception('ساختار پاسخ TSETMC معتبر نیست.');
+
+      final index = data['index'];
+      final fund = data['fund'];
+      if (index is! Map || fund is! Map ||
+          index['lastPrice'] == null || fund['lastPrice'] == null ||
+          fund['isin'] == null || fund['symbol'] == null) {
+        throw Exception('قیمت شاخص یا توان ناقص است یا شناسه نماد تأیید نشده است.');
       }
-      String normalizeTsetmcText(Object? value) => (value ?? '')
-          .toString()
-          .replaceAll('ك', 'ک')
-          .replaceAll('ي', 'ی')
-          .replaceAll(RegExp(r'[\u200c\s]+'), '')
-          .toLowerCase();
-      final tavanMatches = searchRows.where((row) {
-        if (row is! Map) return false;
-        final codes = ['insCode', 'insCode2', 'insCode3', 'insCode4']
-            .map((key) => (row[key] ?? '').toString().trim());
-        final hasExpectedCode = codes.contains(tavanInsCode);
-        final shortName = normalizeTsetmcText(row['lVal18AFC']);
-        final fullName = normalizeTsetmcText(row['lVal30']);
-        final hasTavanName = shortName.contains('توان') &&
-            fullName.contains('توان') &&
-            fullName.contains('مفید');
-        return hasExpectedCode && hasTavanName;
-      }).toList();
-      if (tavanMatches.isEmpty) {
-        final samples = searchRows.take(5).map((row) {
-          if (row is! Map) return row.toString();
-          return {
-            'lVal18AFC': row['lVal18AFC'],
-            'lVal30': row['lVal30'],
-            'insCode': row['insCode'],
-            'insCode2': row['insCode2'],
-            'insCode3': row['insCode3'],
-            'insCode4': row['insCode4'],
-          }.toString();
-        }).join(' | ');
-        throw Exception('جست‌وجوی TSETMC کد و نام نماد را تطبیق نداد. نمونه پاسخ: $samples');
+      if (fund['symbol'].toString().trim() != 'توان') {
+        throw Exception('نماد دریافتی توان نیست؛ برای جلوگیری از نمایش قیمت اشتباه، داده رد شد.');
       }
-      var quoteSource = 'ClosingPrice/GetClosingPriceInfo';
-      if ((quote['insCode'] ?? '').toString() != tavanInsCode) {
-        final dailyResponse = await getTsetmc(
-          'ClosingPrice/GetClosingPriceDailyList/$tavanInsCode/1',
-        );
-        if (dailyResponse.statusCode != 200) {
-          throw Exception('کد نماد تأیید شد، اما منبع جایگزین قیمت HTTP ${dailyResponse.statusCode} برگرداند.');
-        }
-        final dailyPayload = jsonDecode(utf8.decode(dailyResponse.bodyBytes));
-        final dailyRows = dailyPayload['closingPriceDaily'];
-        if (dailyRows is! List || dailyRows.isEmpty || dailyRows.first is! Map) {
-          throw Exception('کد نماد تأیید شد، اما تاریخچه قیمت روزانه خالی یا نامعتبر است.');
-        }
-        quote = Map<String, dynamic>.from(dailyRows.first as Map);
-        quoteSource = 'ClosingPrice/GetClosingPriceDailyList (fallback)';
-      }
-      Map<String, dynamic>? totalIndex;
-      final indexNames = <String>[];
-      for (final row in indexRows) {
-        if (row is Map) {
-          final rawName = (row['lVal30'] ?? '').toString();
-          indexNames.add(rawName);
-          final normalizedName = rawName
-              .replaceAll(RegExp(r'\s+'), '')
-              .replaceAll('ك', 'ک')
-              .replaceAll('ي', 'ی');
-          if (normalizedName.contains('شاخصکل')) {
-            totalIndex = Map<String, dynamic>.from(row);
-            break;
-          }
-        }
-      }
-      final missing = <String>[];
-      if (totalIndex == null) missing.add('شاخص کل');
-      if (quote['pClosing'] == null) missing.add('قیمت پایانی توان (pClosing)');
-      if (quote['pDrCotVal'] == null) missing.add('آخرین قیمت توان (pDrCotVal)');
-      if (missing.isNotEmpty) {
-        final quoteKeys = quote.keys.map((key) => key.toString()).join(', ');
-        final names = indexNames.take(12).join(' | ');
-        throw Exception(
-          'فیلدهای پیدا نشده: ${missing.join('، ')}. '
-          'کلیدهای پاسخ قیمت: $quoteKeys. '
-          'نام‌های شاخص دریافتی: $names',
-        );
-      }
-      final validTotalIndex = totalIndex!;
-      final result = {
-        'ok': true,
-        'source': 'TSETMC CDN REST',
-        'retrievedAt': DateTime.now().toIso8601String(),
-        'index': {
-          'name': validTotalIndex['lVal30'],
-          'value': validTotalIndex['xDrNivJIdx004'],
-          'change': validTotalIndex['indexChange'],
-          'changePercent': validTotalIndex['xVarIdxJRfV'],
-          'high': validTotalIndex['xPhNivJIdx004'],
-          'low': validTotalIndex['xPbNivJIdx004'],
-          'updateTime': validTotalIndex['hEven'],
-        },
-        'fund': {
-          'symbol': 'توان',
-          'insCode': tavanInsCode,
-          'lastPrice': quote['pDrCotVal'],
-          'closingPrice': quote['pClosing'],
-          'yesterdayPrice': quote['priceYesterday'],
-          'low': quote['priceMin'],
-          'high': quote['priceMax'],
-          'tradedVolume': quote['qTotTran5J'],
-          'tradedValue': quote['qTotCap'],
-          'marketDate': quote['finalLastDate'] ?? quote['dEven'],
-          'marketStatus': quote['instrumentState'] is Map ? quote['instrumentState']['cEtavalTitle'] : null,
-          'responseInstrumentCode': quote['insCode'] ?? tavanInsCode,
-          'instrumentCodeMatches': true,
-          'quoteSource': quoteSource,
-        },
-        'warning': quoteSource.contains('fallback')
-            ? 'قیمت از تاریخچه روزانه نمادِ تأییدشده دریافت شده است؛ قیمت لحظه‌ای از پاسخ اصلی قابل تأیید نبود.'
-            : null,
-      };
+
       setState(() {
-        connectionStatus = 'داده مستقیم از TSETMC دریافت شد';
-        marketData = const JsonEncoder.withIndent('  ').convert(result);
+        connectionStatus = 'داده از درگاه عمومی کارگزاری مفید دریافت شد';
+        marketData = const JsonEncoder.withIndent('  ').convert(data);
       });
     } catch (e) {
       setState(() {
-        connectionStatus = 'خطا در دریافت مستقیم داده';
+        connectionStatus = 'دریافت داده از کارگزاری مفید ناموفق بود';
         marketData = e.toString();
       });
     } finally {
