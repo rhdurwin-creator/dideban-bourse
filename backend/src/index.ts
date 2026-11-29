@@ -3,7 +3,8 @@ export interface Env {
 }
 
 const API_BASE = "https://cdn.tsetmc.com/api";
-const USER_AGENT = "Mozilla/5.0 (compatible; DidebanBourse/0.3; +https://github.com/rhdurwin-creator/dideban-bourse)";
+const TAVAN_INSCODE = "41927452991671109";
+const USER_AGENT = "Mozilla/5.0 (compatible; DidebanBourse/0.4; +https://github.com/rhdurwin-creator/dideban-bourse)";
 
 const json = (data: unknown, status = 200, origin = "*") =>
   new Response(JSON.stringify(data, null, 2), {
@@ -60,59 +61,46 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, service: "dideban-bourse-api", dataSource: "TSETMC_CDN_REST", version: "0.3" }, 200, origin);
+      return json({ ok: true, service: "dideban-bourse-api", dataSource: "TSETMC_CDN_REST", version: "0.4" }, 200, origin);
     }
 
     if (url.pathname === "/snapshot" && request.method === "GET") {
-      const [indices, fundSearch] = await Promise.all([
+      const [indices, tavanQuote] = await Promise.all([
         fetchTsetmc("/Index/GetIndexB1LastAll/SelectedIndexes/1"),
-        fetchTsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent("توان")}`),
+        fetchTsetmc(`/ClosingPrice/GetClosingPriceInfo/${TAVAN_INSCODE}`),
       ]);
 
-      if (!indices.ok || !fundSearch.ok) {
+      if (!indices.ok || !tavanQuote.ok) {
         return json({
           ok: false,
           status: "market_source_unavailable",
           message: "دریافت داده از وب‌سرویس TSETMC ناموفق بود.",
           diagnostics: {
             indices: indices.ok ? { httpStatus: indices.status } : { httpStatus: indices.status, error: indices.error },
-            fundSearch: fundSearch.ok ? { httpStatus: fundSearch.status } : { httpStatus: fundSearch.status, error: fundSearch.error },
+            fundQuote: tavanQuote.ok ? { httpStatus: tavanQuote.status } : { httpStatus: tavanQuote.status, error: tavanQuote.error },
           },
           data: null,
         }, 502, origin);
       }
 
       const indexRows = Array.isArray(indices.payload?.indexB1) ? indices.payload.indexB1 : [];
-      const fundRows = Array.isArray(fundSearch.payload?.instrumentSearch) ? fundSearch.payload.instrumentSearch : [];
       const totalIndex = indexRows.find((x: any) =>
-        String(x.lVal30 || "").replace(/\\s/g, "").includes("شاخصكل")
+        String(x.lVal30 || "").replace(/\s/g, "").includes("شاخصکل")
       );
-      const tavan = fundRows.find((x: any) =>
-        String(x.lVal18AFC || "").trim() === "توان"
-      );
+      const quote = tavanQuote.payload?.closingPriceInfo ?? tavanQuote.payload;
 
-      if (!totalIndex || !tavan?.insCode) {
+      if (!totalIndex || !quote || typeof quote !== "object" ||
+          typeof quote.pClosing !== "number" || typeof quote.pDrCotVal !== "number") {
         return json({
           ok: false,
-          status: "source_schema_or_symbol_unresolved",
-          message: "پاسخ منبع دریافت شد، اما شاخص کل یا نماد توان در پاسخ قابل شناسایی نبود.",
+          status: "source_schema_unresolved",
+          message: "پاسخ منبع دریافت شد، اما ساختار شاخص کل یا قیمت صندوق توان معتبر نبود.",
           diagnostics: {
             indexRows: indexRows.length,
-            fundSearchRows: fundRows.length,
             totalIndexFound: Boolean(totalIndex),
-            tavanFound: Boolean(tavan),
+            quoteFound: Boolean(quote),
+            quoteFields: quote && typeof quote === "object" ? Object.keys(quote) : [],
           },
-          data: null,
-        }, 502, origin);
-      }
-
-      const tavanQuote = await fetchTsetmc(`/ClosingPrice/GetClosingPriceInfo/${encodeURIComponent(String(tavan.insCode))}`);
-      if (!tavanQuote.ok) {
-        return json({
-          ok: false,
-          status: "fund_quote_unavailable",
-          message: "شاخص کل دریافت شد، اما اطلاعات تابلو صندوق توان دریافت نشد.",
-          diagnostics: { fundQuoteHttpStatus: tavanQuote.status, error: tavanQuote.error },
           data: null,
         }, 502, origin);
       }
@@ -133,16 +121,33 @@ export default {
             updateTime: totalIndex.hEven,
           },
           fund: {
-            symbol: tavan.lVal18AFC,
-            name: tavan.lVal30,
-            insCode: tavan.insCode,
-            quote: tavanQuote.payload?.closingPriceInfo ?? tavanQuote.payload,
+            symbol: "توان",
+            name: "صندوق سرمایه‌گذاری اهرمی توان مفید",
+            insCode: TAVAN_INSCODE,
+            quote: {
+              lastPrice: quote.pDrCotVal,
+              closingPrice: quote.pClosing,
+              yesterdayPrice: quote.priceYesterday,
+              priceChange: quote.priceChange,
+              low: quote.priceMin,
+              high: quote.priceMax,
+              firstPrice: quote.priceFirst,
+              tradeCount: quote.zTotTran,
+              tradedVolume: quote.qTotTran5J,
+              tradedValue: quote.qTotCap,
+              marketDate: quote.finalLastDate ?? quote.dEven,
+              lastTradeTime: quote.lastHEven ?? quote.hEven,
+              marketStatus: quote.instrumentState?.cEtavalTitle ?? null,
+              responseInstrumentCode: quote.insCode ?? null,
+              instrumentCodeMatches: String(quote.insCode ?? "") === TAVAN_INSCODE,
+            },
           },
         },
         limitations: [
           "این endpointها مستند رسمی و دارای تضمین پایداری نیستند.",
-          "در صورت محدودیت جغرافیایی یا تغییر ساختار پاسخ، دریافت داده متوقف می‌شود.",
-          "زمان آخرین معامله باید از فیلدهای پاسخ منبع و وضعیت بازار تشخیص داده شود؛ زمان واکشی به‌تنهایی زمان معامله نیست.",
+          "کد نماد توان برای حذف درخواست جست‌وجوی کند، ثابت تنظیم شده است.",
+          "زمان واکشی سرور با زمان آخرین معامله یکسان نیست.",
+          "تطبیق کد نماد داخل پاسخ قیمت باید در پایش بعدی کنترل شود.",
         ],
       }, 200, origin);
     }
