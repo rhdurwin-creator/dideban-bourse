@@ -103,6 +103,19 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  Future<http.Response> getTsetmc(String path) async {
+    final uri = Uri.parse('$tsetmcBaseUrl/$path');
+    try {
+      return await http.get(uri, headers: {
+        'Accept': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+        'Referer': 'https://www.tsetmc.com/',
+      }).timeout(const Duration(seconds: 15));
+    } catch (e) {
+      throw Exception('خطای اتصال HTTPS به ${uri.host} در مسیر ${uri.path}: $e');
+    }
+  }
+
   Future<void> getMarketData() async {
     setState(() {
       isLoading = true;
@@ -110,18 +123,10 @@ class _DashboardPageState extends State<DashboardPage> {
     });
 
     try {
-      final headers = {
-        'Accept': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
-        'Referer': 'https://www.tsetmc.com/',
-      };
       final responses = await Future.wait([
-        http.get(Uri.parse('$tsetmcBaseUrl/Index/GetIndexB1LastAll/SelectedIndexes/1'), headers: headers)
-            .timeout(const Duration(seconds: 15)),
-        http.get(Uri.parse('$tsetmcBaseUrl/Instrument/GetInstrumentSearch/%D8%AA%D9%88%D8%A7%D9%86'), headers: headers)
-            .timeout(const Duration(seconds: 15)),
-        http.get(Uri.parse('$tsetmcBaseUrl/ClosingPrice/GetClosingPriceInfo/$tavanInsCode'), headers: headers)
-            .timeout(const Duration(seconds: 15)),
+        getTsetmc('Index/GetIndexB1LastAll/SelectedIndexes/1'),
+        getTsetmc('Instrument/GetInstrumentSearch/%D8%AA%D9%88%D8%A7%D9%86'),
+        getTsetmc('ClosingPrice/GetClosingPriceInfo/$tavanInsCode'),
       ]);
       for (final response in responses) {
         if (response.statusCode != 200) {
@@ -171,10 +176,9 @@ class _DashboardPageState extends State<DashboardPage> {
       }
       var quoteSource = 'ClosingPrice/GetClosingPriceInfo';
       if ((quote['insCode'] ?? '').toString() != tavanInsCode) {
-        final dailyResponse = await http.get(
-          Uri.parse('$tsetmcBaseUrl/ClosingPrice/GetClosingPriceDailyList/$tavanInsCode/1'),
-          headers: headers,
-        ).timeout(const Duration(seconds: 15));
+        final dailyResponse = await getTsetmc(
+          'ClosingPrice/GetClosingPriceDailyList/$tavanInsCode/1',
+        );
         if (dailyResponse.statusCode != 200) {
           throw Exception('کد نماد تأیید شد، اما منبع جایگزین قیمت HTTP ${dailyResponse.statusCode} برگرداند.');
         }
