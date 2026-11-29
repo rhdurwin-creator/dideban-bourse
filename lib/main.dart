@@ -101,40 +101,85 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> getMarketData() async {
-    if (apiBaseUrl.contains('YOUR-API-HOST')) {
-      setState(() {
-        connectionStatus = 'آدرس سرور تنظیم نشده است';
-        marketData = 'برای دریافت داده زنده، ابتدا سرور بازار باید راه‌اندازی شود.';
-      });
-      return;
-    }
-
     setState(() {
       isLoading = true;
-      connectionStatus = 'در حال دریافت اطلاعات...';
+      connectionStatus = 'در حال دریافت مستقیم داده از TSETMC...';
     });
 
     try {
-      final response = await http
-          .get(Uri.parse('$apiBaseUrl/snapshot'))
-          .timeout(const Duration(seconds: 35));
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(
-          utf8.decode(response.bodyBytes),
-        );
-
-        setState(() {
-          connectionStatus = 'اتصال برقرار است';
-          marketData = const JsonEncoder.withIndent('  ')
-              .convert(data);
-        });
-      } else {
-        throw Exception('خطای سرور: ${response.statusCode}');
+      final headers = {
+        'Accept': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+        'Referer': 'https://www.tsetmc.com/',
+      };
+      final responses = await Future.wait([
+        http.get(Uri.parse('$tsetmcBaseUrl/Index/GetIndexB1LastAll/SelectedIndexes/1'), headers: headers)
+            .timeout(const Duration(seconds: 15)),
+        http.get(Uri.parse('$tsetmcBaseUrl/ClosingPrice/GetClosingPriceInfo/$tavanInsCode'), headers: headers)
+            .timeout(const Duration(seconds: 15)),
+      ]);
+      for (final response in responses) {
+        if (response.statusCode != 200) {
+          throw Exception('TSETMC پاسخ HTTP ${response.statusCode} برگرداند.');
+        }
       }
+      final indexPayload = jsonDecode(utf8.decode(responses[0].bodyBytes));
+      final quotePayload = jsonDecode(utf8.decode(responses[1].bodyBytes));
+      final indexRows = indexPayload['indexB1'];
+      final quote = quotePayload['closingPriceInfo'] ?? quotePayload;
+      if (indexRows is! List || quote is! Map) {
+        throw Exception('ساختار پاسخ TSETMC معتبر نیست.');
+      }
+      Map<String, dynamic>? totalIndex;
+      for (final row in indexRows) {
+        if (row is Map &&
+            (row['lVal30'] ?? '').toString().replaceAll(RegExp(r'\\s+'), '').contains('شاخصکل')) {
+          totalIndex = Map<String, dynamic>.from(row);
+          break;
+        }
+      }
+      if (totalIndex == null || quote['pClosing'] == null || quote['pDrCotVal'] == null) {
+        throw Exception('اطلاعات شاخص کل یا قیمت توان در پاسخ وجود ندارد.');
+      }
+      final result = {
+        'ok': true,
+        'source': 'TSETMC CDN REST',
+        'retrievedAt': DateTime.now().toIso8601String(),
+        'index': {
+          'name': totalIndex['lVal30'],
+          'value': totalIndex['xDrNivJIdx004'],
+          'change': totalIndex['indexChange'],
+          'changePercent': totalIndex['xVarIdxJRfV'],
+          'high': totalIndex['xPhNivJIdx004'],
+          'low': totalIndex['xPbNivJIdx004'],
+          'updateTime': totalIndex['hEven'],
+        },
+        'fund': {
+          'symbol': 'توان',
+          'insCode': tavanInsCode,
+          'lastPrice': quote['pDrCotVal'],
+          'closingPrice': quote['pClosing'],
+          'yesterdayPrice': quote['priceYesterday'],
+          'low': quote['priceMin'],
+          'high': quote['priceMax'],
+          'tradedVolume': quote['qTotTran5J'],
+          'tradedValue': quote['qTotCap'],
+          'marketDate': quote['finalLastDate'] ?? quote['dEven'],
+          'marketStatus': quote['instrumentState'] is Map ? quote['instrumentState']['cEtavalTitle'] : null,
+          'responseInstrumentCode': quote['insCode'],
+          'instrumentCodeMatches': quote['insCode']?.toString() == tavanInsCode,
+        },
+        'warning': quote['insCode']?.toString() == tavanInsCode
+            ? null
+            : 'کد نماد در پاسخ قیمت با کد درخواستی تطبیق ندارد؛ هویت نماد باید دوباره بررسی شود.',
+      };
+      setState(() {
+        connectionStatus = 'داده مستقیم از TSETMC دریافت شد';
+        marketData = const JsonEncoder.withIndent('  ').convert(result);
+      });
     } catch (e) {
       setState(() {
-        connectionStatus = 'خطا در دریافت اطلاعات';
+        connectionStatus = 'خطا در دریافت مستقیم داده';
         marketData = e.toString();
       });
     } finally {
