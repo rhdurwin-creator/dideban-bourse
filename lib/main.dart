@@ -7,6 +7,9 @@ import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:flutter_tts/flutter_tts.dart';
 
+const String tsetmcBaseUrl = 'https://cdn.tsetmc.com/api';
+const String tavanInsCode = '41927452991671109';
+
 void main() {
   runApp(const DidebanApp());
 }
@@ -133,7 +136,7 @@ class _DashboardPageState extends State<DashboardPage> {
       Map<String, dynamic>? totalIndex;
       for (final row in indexRows) {
         if (row is Map &&
-            (row['lVal30'] ?? '').toString().replaceAll(RegExp(r'\\s+'), '').contains('شاخصکل')) {
+            (row['lVal30'] ?? '').toString().replaceAll(RegExp(r'\s+'), '').contains('شاخصکل')) {
           totalIndex = Map<String, dynamic>.from(row);
           break;
         }
