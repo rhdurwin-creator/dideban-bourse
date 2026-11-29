@@ -195,7 +195,8 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> startListening() async {
-    // speech_to_text requests RECORD_AUDIO at runtime on Android.
+    // The Android recognition service normally listens in-app; it does not
+    // have to open a separate Google dialog.
     final available = await initializeSpeech();
     if (!available) {
       if (mounted) {
@@ -208,25 +209,50 @@ class _DashboardPageState extends State<DashboardPage> {
 
     try {
       final locales = await speech.locales();
-      final hasPersian = locales.any((locale) =>
-          locale.localeId.toLowerCase().replaceAll('-', '_') == 'fa_ir');
-      if (!hasPersian) {
+      String? selectedLocale;
+
+      for (final locale in locales) {
+        final id = locale.localeId.toLowerCase().replaceAll('-', '_');
+        if (id == 'fa_ir' || id.startsWith('fa_')) {
+          selectedLocale = locale.localeId;
+          break;
+        }
+      }
+
+      // If Persian is unavailable, use English as a diagnostic fallback.
+      selectedLocale ??= locales
+          .where((locale) =>
+              locale.localeId.toLowerCase().replaceAll('-', '_').startsWith('en_'))
+          .map((locale) => locale.localeId)
+          .firstOrNull;
+
+      selectedLocale ??= locales.isNotEmpty ? locales.first.localeId : null;
+
+      if (selectedLocale == null) {
         setState(() {
-          resultText = 'سرویس تشخیص گفتار فعال است، اما زبان فارسی در آن نصب یا پشتیبانی نمی‌شود.';
+          resultText = 'سرویس گفتار فعال است، اما هیچ زبان قابل‌استفاده‌ای گزارش نشده است.';
         });
         return;
       }
 
       await speech.listen(
-        localeId: 'fa_IR',
+        localeId: selectedLocale,
         listenFor: const Duration(seconds: 30),
         onResult: (value) {
           if (!mounted) return;
-          setState(() => commandController.text = value.recognizedWords);
+          setState(() {
+            commandController.text = value.recognizedWords;
+            resultText = 'زبان تشخیص: $selectedLocale';
+          });
           if (value.finalResult) stopListening();
         },
       );
-      if (mounted) setState(() => isListening = true);
+      if (mounted) {
+        setState(() {
+          isListening = true;
+          resultText = 'گوش می‌دهم. زبان تشخیص: $selectedLocale';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
