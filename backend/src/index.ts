@@ -50,7 +50,6 @@ export default {
       try {
         const upstream = await fetch(env.MARKET_DATA_URL, {
           headers: { "accept": "application/json" },
-          cf: { cacheTtl: 30, cacheEverything: true },
         });
         if (!upstream.ok) {
           return json({ ok: false, status: "upstream_error", upstreamStatus: upstream.status, data: null }, 502, origin);
