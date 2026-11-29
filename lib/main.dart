@@ -58,15 +58,46 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
-    initializeVoice();
+    initializeTts();
   }
 
-  Future<void> initializeVoice() async {
-    speechAvailable = await speech.initialize();
-    await tts.setLanguage('fa-IR');
-    await tts.setSpeechRate(0.45);
+  Future<void> initializeTts() async {
+    try {
+      await tts.setLanguage('fa-IR');
+      await tts.setSpeechRate(0.45);
+    } catch (_) {
+      // Text-to-speech is optional.
+    }
+  }
 
-    if (mounted) setState(() {});
+  Future<bool> initializeSpeech() async {
+    try {
+      final available = await speech.initialize(
+        onStatus: (status) {
+          if (!mounted) return;
+          if (status == 'done' || status == 'notListening') {
+            setState(() => isListening = false);
+          }
+        },
+        onError: (error) {
+          if (!mounted) return;
+          setState(() {
+            isListening = false;
+            resultText = 'خطای تشخیص گفتار: ${error.errorMsg}';
+          });
+        },
+        debugLogging: true,
+      );
+      speechAvailable = available;
+      if (mounted) setState(() {});
+      return available;
+    } catch (e) {
+      speechAvailable = false;
+      if (mounted) {
+        setState(() => resultText = 'راه‌اندازی تشخیص گفتار ناموفق بود: $e');
+      }
+      return false;
+    }
   }
 
   Future<void> getMarketData() async {
@@ -164,28 +195,46 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> startListening() async {
-    if (!speechAvailable) {
-      setState(() {
-        resultText = 'تشخیص گفتار در دستگاه در دسترس نیست.';
-      });
+    // speech_to_text requests RECORD_AUDIO at runtime on Android.
+    final available = await initializeSpeech();
+    if (!available) {
+      if (mounted) {
+        setState(() {
+          resultText = 'تشخیص گفتار در دسترس نیست. مجوز میکروفن و سرویس گفتار گوشی را بررسی کنید.';
+        });
+      }
       return;
     }
 
-    await speech.listen(
-      localeId: 'fa_IR',
-      listenFor: const Duration(seconds: 30),
-      onResult: (value) {
+    try {
+      final locales = await speech.locales();
+      final hasPersian = locales.any((locale) =>
+          locale.localeId.toLowerCase().replaceAll('-', '_') == 'fa_ir');
+      if (!hasPersian) {
         setState(() {
-          commandController.text = value.recognizedWords;
+          resultText = 'سرویس تشخیص گفتار فعال است، اما زبان فارسی در آن نصب یا پشتیبانی نمی‌شود.';
         });
+        return;
+      }
 
-        if (value.finalResult) {
-          stopListening();
-        }
-      },
-    );
-
-    setState(() => isListening = true);
+      await speech.listen(
+        localeId: 'fa_IR',
+        listenFor: const Duration(seconds: 30),
+        onResult: (value) {
+          if (!mounted) return;
+          setState(() => commandController.text = value.recognizedWords);
+          if (value.finalResult) stopListening();
+        },
+      );
+      if (mounted) setState(() => isListening = true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          isListening = false;
+          resultText = 'شروع ضبط صدا ناموفق بود: $e';
+        });
+      }
+    }
   }
 
   Future<void> stopListening() async {
