@@ -162,18 +162,19 @@ class _DashboardPageState extends State<DashboardPage> {
           'نام‌های شاخص دریافتی: $names',
         );
       }
+      final validTotalIndex = totalIndex!;
       final result = {
         'ok': true,
         'source': 'TSETMC CDN REST',
         'retrievedAt': DateTime.now().toIso8601String(),
         'index': {
-          'name': totalIndex['lVal30'],
-          'value': totalIndex['xDrNivJIdx004'],
-          'change': totalIndex['indexChange'],
-          'changePercent': totalIndex['xVarIdxJRfV'],
-          'high': totalIndex['xPhNivJIdx004'],
-          'low': totalIndex['xPbNivJIdx004'],
-          'updateTime': totalIndex['hEven'],
+          'name': validTotalIndex['lVal30'],
+          'value': validTotalIndex['xDrNivJIdx004'],
+          'change': validTotalIndex['indexChange'],
+          'changePercent': validTotalIndex['xVarIdxJRfV'],
+          'high': validTotalIndex['xPhNivJIdx004'],
+          'low': validTotalIndex['xPbNivJIdx004'],
+          'updateTime': validTotalIndex['hEven'],
         },
         'fund': {
           'symbol': 'توان',
