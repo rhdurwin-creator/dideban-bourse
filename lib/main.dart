@@ -134,15 +134,33 @@ class _DashboardPageState extends State<DashboardPage> {
         throw Exception('ساختار پاسخ TSETMC معتبر نیست.');
       }
       Map<String, dynamic>? totalIndex;
+      final indexNames = <String>[];
       for (final row in indexRows) {
-        if (row is Map &&
-            (row['lVal30'] ?? '').toString().replaceAll(RegExp(r'\s+'), '').contains('شاخصکل')) {
-          totalIndex = Map<String, dynamic>.from(row);
-          break;
+        if (row is Map) {
+          final rawName = (row['lVal30'] ?? '').toString();
+          indexNames.add(rawName);
+          final normalizedName = rawName
+              .replaceAll(RegExp(r'\s+'), '')
+              .replaceAll('ك', 'ک')
+              .replaceAll('ي', 'ی');
+          if (normalizedName.contains('شاخصکل')) {
+            totalIndex = Map<String, dynamic>.from(row);
+            break;
+          }
         }
       }
-      if (totalIndex == null || quote['pClosing'] == null || quote['pDrCotVal'] == null) {
-        throw Exception('اطلاعات شاخص کل یا قیمت توان در پاسخ وجود ندارد.');
+      final missing = <String>[];
+      if (totalIndex == null) missing.add('شاخص کل');
+      if (quote['pClosing'] == null) missing.add('قیمت پایانی توان (pClosing)');
+      if (quote['pDrCotVal'] == null) missing.add('آخرین قیمت توان (pDrCotVal)');
+      if (missing.isNotEmpty) {
+        final quoteKeys = quote.keys.map((key) => key.toString()).join(', ');
+        final names = indexNames.take(12).join(' | ');
+        throw Exception(
+          'فیلدهای پیدا نشده: ${missing.join('، ')}. '
+          'کلیدهای پاسخ قیمت: $quoteKeys. '
+          'نام‌های شاخص دریافتی: $names',
+        );
       }
       final result = {
         'ok': true,
