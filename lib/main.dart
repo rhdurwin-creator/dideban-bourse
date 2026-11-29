@@ -37,9 +37,9 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  // پس از راه‌اندازی سرور، آدرس واقعی API را جایگزین کن.
+  // آدرس Worker منتشرشده در Cloudflare.
   static const String apiBaseUrl =
-      'https://YOUR-API-HOST.example';
+      'https://dideban-bourse-api.rhdurwin-bourse.workers.dev';
 
   final TextEditingController commandController =
       TextEditingController();
