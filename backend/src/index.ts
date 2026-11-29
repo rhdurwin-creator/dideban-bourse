@@ -1,7 +1,9 @@
 export interface Env {
-  MARKET_DATA_URL?: string;
   ALLOWED_ORIGIN?: string;
 }
+
+const API_BASE = "https://cdn.tsetmc.com/api";
+const USER_AGENT = "Mozilla/5.0 (compatible; DidebanBourse/0.2; +https://github.com/rhdurwin-creator/dideban-bourse)";
 
 const json = (data: unknown, status = 200, origin = "*") =>
   new Response(JSON.stringify(data, null, 2), {
@@ -14,6 +16,20 @@ const json = (data: unknown, status = 200, origin = "*") =>
       "access-control-allow-headers": "Content-Type",
     },
   });
+
+async function fetchTsetmc(path: string): Promise<{ok: boolean; status: number; payload?: any}> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      "accept": "application/json",
+      "user-agent": USER_AGENT,
+      "referer": "https://www.tsetmc.com/",
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) return { ok: false, status: response.status };
+  const payload = await response.json() as any;
+  return { ok: true, status: response.status, payload };
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -33,37 +49,100 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, service: "dideban-bourse-api", dataSourceConfigured: Boolean(env.MARKET_DATA_URL) }, 200, origin);
+      return json({ ok: true, service: "dideban-bourse-api", dataSource: "TSETMC_CDN_REST", version: "0.2" }, 200, origin);
     }
 
     if (url.pathname === "/snapshot" && request.method === "GET") {
-      if (!env.MARKET_DATA_URL) {
-        return json({
-          ok: false,
-          status: "data_source_not_configured",
-          message: "منبع داده بازار هنوز پیکربندی نشده است؛ هیچ داده‌ای ساختگی نمایش داده نمی‌شود.",
-          asOf: null,
-          data: null
-        }, 503, origin);
-      }
-
       try {
-        const upstream = await fetch(env.MARKET_DATA_URL, {
-          headers: { "accept": "application/json" },
-        });
-        if (!upstream.ok) {
-          return json({ ok: false, status: "upstream_error", upstreamStatus: upstream.status, data: null }, 502, origin);
+        const [indices, fundSearch] = await Promise.all([
+          fetchTsetmc("/Index/GetIndexB1LastAll/SelectedIndexes/1"),
+          fetchTsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent("توان")}`),
+        ]);
+
+        if (!indices.ok || !fundSearch.ok) {
+          return json({
+            ok: false,
+            status: "market_source_unavailable",
+            message: "دریافت داده از وب‌سرویس TSETMC ناموفق بود.",
+            diagnostics: {
+              indicesHttpStatus: indices.status,
+              fundSearchHttpStatus: fundSearch.status,
+            },
+            data: null,
+          }, 502, origin);
         }
-        const payload: unknown = await upstream.json();
+
+        const indexRows = Array.isArray(indices.payload?.indexB1) ? indices.payload.indexB1 : [];
+        const fundRows = Array.isArray(fundSearch.payload?.instrumentSearch) ? fundSearch.payload.instrumentSearch : [];
+        const totalIndex = indexRows.find((x: any) =>
+          String(x.lVal30 || "").replace(/\s/g, "").includes("شاخصكل")
+        );
+        const tavan = fundRows.find((x: any) =>
+          String(x.lVal18AFC || "").trim() === "توان"
+        );
+
+        if (!totalIndex || !tavan?.insCode) {
+          return json({
+            ok: false,
+            status: "source_schema_or_symbol_unresolved",
+            message: "پاسخ منبع دریافت شد، اما شاخص کل یا نماد توان در پاسخ قابل شناسایی نبود.",
+            diagnostics: {
+              indexRows: indexRows.length,
+              fundSearchRows: fundRows.length,
+              totalIndexFound: Boolean(totalIndex),
+              tavanFound: Boolean(tavan),
+            },
+            data: null,
+          }, 502, origin);
+        }
+
+        const tavanQuote = await fetchTsetmc(`/ClosingPrice/GetClosingPriceInfo/${encodeURIComponent(String(tavan.insCode))}`);
+        if (!tavanQuote.ok) {
+          return json({
+            ok: false,
+            status: "fund_quote_unavailable",
+            message: "شاخص کل دریافت شد، اما اطلاعات تابلو صندوق توان دریافت نشد.",
+            diagnostics: { fundQuoteHttpStatus: tavanQuote.status },
+            data: null,
+          }, 502, origin);
+        }
+
         return json({
           ok: true,
-          status: "source_response",
-          source: "configured_public_feed",
+          status: "live_source_response",
+          source: "TSETMC CDN REST (public, undocumented endpoints)",
           retrievedAt: new Date().toISOString(),
-          data: payload
+          data: {
+            index: {
+              name: totalIndex.lVal30,
+              value: totalIndex.xDrNivJIdx004,
+              change: totalIndex.indexChange,
+              changePercent: totalIndex.xVarIdxJRfV,
+              high: totalIndex.xPhNivJIdx004,
+              low: totalIndex.xPbNivJIdx004,
+              updateTime: totalIndex.hEven,
+            },
+            fund: {
+              symbol: tavan.lVal18AFC,
+              name: tavan.lVal30,
+              insCode: tavan.insCode,
+              quote: tavanQuote.payload?.closingPriceInfo ?? tavanQuote.payload,
+            },
+          },
+          limitations: [
+            "این endpointها مستند رسمی و دارای تضمین پایداری نیستند.",
+            "در صورت محدودیت جغرافیایی یا تغییر ساختار پاسخ، دریافت داده متوقف می‌شود.",
+            "زمان آخرین معامله باید از فیلدهای پاسخ منبع و وضعیت بازار تشخیص داده شود؛ زمان واکشی به‌تنهایی زمان معامله نیست.",
+          ],
         }, 200, origin);
-      } catch {
-        return json({ ok: false, status: "upstream_unavailable", message: "دریافت داده از منبع بازار ناموفق بود.", data: null }, 502, origin);
+      } catch (error) {
+        return json({
+          ok: false,
+          status: "market_source_request_failed",
+          message: "ارتباط با منبع داده بازار برقرار نشد.",
+          detail: error instanceof Error ? error.message : String(error),
+          data: null,
+        }, 502, origin);
       }
     }
 
@@ -80,7 +159,7 @@ export default {
       return json({
         ok: false,
         status: "analysis_engine_not_configured",
-        answer: "فرمان دریافت شد، اما تا زمان اتصال منبع داده معتبر و پیاده‌سازی موتور تحلیل، تحلیل واقعی ارائه نمی‌شود.",
+        answer: "فرمان دریافت شد، اما موتور تحلیل هنوز پیاده‌سازی نشده است.",
         command: body.command.trim()
       }, 503, origin);
     }
